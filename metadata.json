@@ -1,0 +1,8 @@
+{
+  "name": "Remix 1.2 Gestão de Ministérios - Louvor \u0026 Igreja",
+  "description": "Sistema completo de gestão para ministérios da igreja: cadastro de músicos, instrumentos, equipes e disponibilidade, biblioteca de músicas e cifras, escalas avulsas e mensais, ensaios e cultos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
