@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Calendar,
   CalendarClock,
@@ -9,14 +9,12 @@ import {
   Clock,
   Search,
   UserX,
-  RefreshCw,
   CheckCircle2,
   Layers,
-  AlertTriangle,
 } from 'lucide-react';
 import { useMinistry } from '../../context/MinistryContext';
 import { MyScaleItem, MyScalesResponse, ScaleStatus } from '../../types';
-import { apiRequest } from '../../utils/apiClient';
+import { getMyScalesFromState } from '../../services/localMinistryStore';
 import {
   formatDatePt,
   getDayOfWeekName,
@@ -45,45 +43,16 @@ const ScaleStatusIcon: React.FC<{ status: ScaleStatus; className?: string }> = (
 export const MyScalesModule: React.FC<MyScalesModuleProps> = ({ onOpenScaleDetail }) => {
   const { currentUser, scales, people, functions } = useMinistry();
 
-  const [data, setData] = useState<MyScalesResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
   const [filterMode, setFilterMode] = useState<MyScalesFilter>('proximas');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const requestSeqRef = useRef(0);
-
-  const fetchMyScales = useCallback(async (showSpinner = false) => {
-    const seq = ++requestSeqRef.current;
-    if (showSpinner) {
-      setLoading(true);
-    }
-    setErrorMsg(null);
-    try {
-      const response = await apiRequest<MyScalesResponse>('/api/my-scales');
-      if (seq !== requestSeqRef.current) return;
-      setData(response);
-    } catch (err) {
-      if (seq !== requestSeqRef.current) return;
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Não foi possível carregar suas escalas no momento.';
-      setErrorMsg(msg);
-    } finally {
-      if (seq === requestSeqRef.current) {
-        setLoading(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchMyScales(data === null);
-  }, [fetchMyScales, currentUser?.id, currentUser?.personId, scales, people, functions]);
+  const data: MyScalesResponse = useMemo(
+    () => getMyScalesFromState(currentUser, scales, people, functions),
+    [currentUser, scales, people, functions]
+  );
 
   const todayStr = getTodayDateStr();
-  const allMyScales = data?.scales ?? [];
+  const allMyScales = data.scales;
 
   const { upcomingCount, pastCount } = useMemo(() => {
     let upcoming = 0;
@@ -156,55 +125,8 @@ export const MyScalesModule: React.FC<MyScalesModuleProps> = ({ onOpenScaleDetai
   const renderEventTitle = (scale: MyScaleItem) =>
     scale.title ? scale.title : scale.occasion;
 
-  if (loading && !data) {
-    return (
-      <div className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-bold text-ink">Minhas Escalas</h1>
-            <p className="text-xs text-ink-muted mt-0.5">
-              Carregando suas participações nas escalas do ministério...
-            </p>
-          </div>
-        </div>
-        <div className="bg-surface rounded-xl border border-line p-8 text-center">
-          <div className="w-8 h-8 border-2 border-brand-primary border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-          <p className="text-xs font-medium text-ink-muted">Buscando suas escalas...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (errorMsg && !data) {
-    return (
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-xl font-bold text-ink">Minhas Escalas</h1>
-          <p className="text-xs text-ink-muted mt-0.5">
-            Acompanhe as escalas em que você participa no ministério.
-          </p>
-        </div>
-        <div className="bg-surface rounded-xl border border-status-error-border p-6 text-center space-y-3">
-          <AlertTriangle className="w-6 h-6 text-status-error mx-auto" />
-          <p className="text-sm font-semibold text-ink">
-            Não foi possível carregar suas escalas
-          </p>
-          <p className="text-xs text-ink-muted max-w-md mx-auto">{errorMsg}</p>
-          <button
-            type="button"
-            onClick={() => fetchMyScales(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-brand-primary hover:bg-brand-primary-hover rounded-lg transition-colors"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Tentar novamente</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   // Usuário sem vínculo de músico
-  if (data && !data.linked) {
+  if (!data.linked) {
     return (
       <div className="space-y-6">
         <div>

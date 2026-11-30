@@ -12,7 +12,43 @@ import {
 } from '../types';
 import { INITIAL_SETTINGS } from '../data/initialData';
 import { formatDatePt } from '../utils/musicUtils';
-import { apiRequest, setAuthToken, setUnauthorizedHandler, ApiError } from '../utils/apiClient';
+import {
+  loadLocalDb,
+  getCurrentSessionUser,
+  getMinistryStateLocal,
+  loginLocal,
+  logoutLocal,
+  completeFirstAccessPasswordLocal,
+  changeOwnPasswordLocal,
+  addUserLocal,
+  updateUserLocal,
+  toggleUserStatusLocal,
+  changeUserRoleLocal,
+  addPersonLocal,
+  updatePersonLocal,
+  deletePersonLocal,
+  restorePersonLocal,
+  addFunctionLocal,
+  updateFunctionLocal,
+  deleteFunctionLocal,
+  restoreFunctionLocal,
+  addUnavailabilityLocal,
+  updateUnavailabilityLocal,
+  deleteUnavailabilityLocal,
+  restoreUnavailabilityLocal,
+  addSongLocal,
+  updateSongLocal,
+  deleteSongLocal,
+  restoreSongLocal,
+  addScaleLocal,
+  updateScaleLocal,
+  deleteScaleLocal,
+  restoreScaleLocal,
+  updateScaleSongsLocal,
+  updateSettingsLocal,
+  resetAllDataLocal,
+  MinistryStatePayload,
+} from '../services/localMinistryStore';
 
 export interface ToastMessage {
   id: string;
@@ -25,26 +61,6 @@ export interface ActionResult {
   ok: boolean;
   id?: string;
   error?: string;
-}
-
-interface MinistryStatePayload {
-  people: Person[];
-  functions: MinistryFunction[];
-  unavailabilities: Unavailability[];
-  songs: Song[];
-  scales: Scale[];
-  settings: MinistrySettings;
-  users: UserAccount[];
-}
-
-interface AuthStatusResponse {
-  authenticated: boolean;
-  user: UserAccount | null;
-}
-
-interface AuthLoginResponse {
-  token: string;
-  user: UserAccount;
 }
 
 interface MinistryContextType {
@@ -123,12 +139,6 @@ interface MinistryContextType {
 
 const MinistryContext = createContext<MinistryContextType | undefined>(undefined);
 
-function extractErrorMessage(err: unknown, fallback: string): string {
-  if (err instanceof ApiError) return err.message;
-  if (err instanceof Error && err.message) return err.message;
-  return fallback;
-}
-
 export const MinistryProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [authLoading, setAuthLoading] = useState(true);
   const [stateLoading, setStateLoading] = useState(true);
@@ -192,77 +202,50 @@ export const MinistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const refreshState = useCallback(async () => {
     setStateLoading(true);
     try {
-      const state = await apiRequest<MinistryStatePayload>('/api/ministry/state');
-      applyStatePayload(state);
+      const sessionUser = getCurrentSessionUser();
+      setCurrentUser(sessionUser);
+      if (sessionUser && !sessionUser.mustChangePassword) {
+        applyStatePayload(getMinistryStateLocal(sessionUser));
+      } else {
+        clearDomainState();
+      }
     } finally {
       setStateLoading(false);
     }
-  }, [applyStatePayload]);
+  }, [applyStatePayload, clearDomainState]);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => {
-      setCurrentUser(null);
-      setStateLoading(false);
+    // Garante que os dados iniciais e o usuário matheus sejam gravados no localStorage na primeira abertura
+    loadLocalDb();
+    const sessionUser = getCurrentSessionUser();
+    setCurrentUser(sessionUser);
+    if (sessionUser && !sessionUser.mustChangePassword) {
+      applyStatePayload(getMinistryStateLocal(sessionUser));
+    } else {
       clearDomainState();
-    });
-  }, [clearDomainState]);
-
-  useEffect(() => {
-    let active = true;
-    const init = async () => {
-      try {
-        const status = await apiRequest<AuthStatusResponse>('/api/auth/status');
-        if (!active) return;
-        setCurrentUser(status.authenticated && status.user ? status.user : null);
-        if (status.authenticated && status.user && !status.user.mustChangePassword) {
-          const state = await apiRequest<MinistryStatePayload>('/api/ministry/state');
-          if (active) applyStatePayload(state);
-        }
-      } catch {
-        if (active) {
-          setCurrentUser(null);
-        }
-      } finally {
-        if (active) {
-          setStateLoading(false);
-          setAuthLoading(false);
-        }
-      }
-    };
-    init();
-    return () => {
-      active = false;
-    };
-  }, [applyStatePayload]);
+    }
+    setStateLoading(false);
+    setAuthLoading(false);
+  }, [applyStatePayload, clearDomainState]);
 
   // Auth actions
   const login = async (username: string, password: string): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<AuthLoginResponse>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ username, password }),
-      });
-      setAuthToken(res.token);
-      setCurrentUser(res.user);
-      if (!res.user.mustChangePassword) {
-        await refreshState();
-      } else {
-        setStateLoading(false);
-        clearDomainState();
-      }
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: extractErrorMessage(err, 'Falha ao realizar login.') };
+    const res = loginLocal(username, password);
+    if (!res.ok) {
+      return { ok: false, error: res.error };
     }
+    setCurrentUser(res.user);
+    if (!res.user.mustChangePassword) {
+      applyStatePayload(getMinistryStateLocal(res.user));
+    } else {
+      clearDomainState();
+    }
+    setStateLoading(false);
+    return { ok: true };
   };
 
   const logout = async () => {
-    try {
-      await apiRequest('/api/auth/logout', { method: 'POST' });
-    } catch {
-      // ignore
-    }
-    setAuthToken(null);
+    logoutLocal();
     setCurrentUser(null);
     setStateLoading(false);
     clearDomainState();
@@ -273,19 +256,14 @@ export const MinistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     newPassword: string,
     confirmPassword: string
   ): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ user: UserAccount }>('/api/auth/first-access-password', {
-        method: 'POST',
-        body: JSON.stringify({ newPassword, confirmPassword }),
-      });
-      setCurrentUser(res.user);
-      await refreshState();
-      showToast('Senha definida com sucesso! Acesso liberado.');
-      return { ok: true };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao definir nova senha.');
-      return { ok: false, error };
+    const res = completeFirstAccessPasswordLocal(newPassword, confirmPassword);
+    if (!res.ok) {
+      return { ok: false, error: res.error };
     }
+    setCurrentUser(res.user);
+    applyStatePayload(getMinistryStateLocal(res.user));
+    showToast('Senha definida com sucesso! Acesso liberado.');
+    return { ok: true };
   };
 
   const changeOwnPassword = async (
@@ -293,18 +271,14 @@ export const MinistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     newPassword: string,
     confirmPassword: string
   ): Promise<ActionResult> => {
-    try {
-      await apiRequest('/api/auth/change-password', {
-        method: 'POST',
-        body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
-      });
-      showToast('Senha alterada com sucesso!');
-      return { ok: true };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao alterar senha.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = changeOwnPasswordLocal(currentPassword, newPassword, confirmPassword);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setCurrentUser(res.user);
+    showToast('Senha alterada com sucesso!');
+    return { ok: true };
   };
 
   // Users CRUD (Líder only)
@@ -314,88 +288,65 @@ export const MinistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     email: string;
     phone: string;
   }): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ user: UserAccount; people: Person[] }>('/api/users', {
-        method: 'POST',
-        body: JSON.stringify(data),
-      });
-      setUsers((prev) => [res.user, ...prev]);
-      setPeople(res.people);
-      showToast(`Usuário "${res.user.name}" cadastrado! Senha inicial padrão: 123456.`);
-      return { ok: true, id: res.user.id };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao cadastrar usuário.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = addUserLocal(data);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setUsers((prev) => [res.user, ...prev]);
+    setPeople(res.people);
+    showToast(`Usuário "${res.user.name}" cadastrado! Senha inicial padrão: 123456.`);
+    return { ok: true, id: res.user.id };
   };
 
   const updateUser = async (
     id: string,
     data: { name: string; username: string; email: string; phone: string }
   ): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ user: UserAccount; people: Person[] }>(`/api/users/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify(data),
-      });
-      setUsers((prev) => prev.map((u) => (u.id === id ? res.user : u)));
-      setPeople(res.people);
-      if (currentUser?.id === id) {
-        setCurrentUser(res.user);
-      }
-      showToast('Usuário atualizado!');
-      return { ok: true, id: res.user.id };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao atualizar usuário.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = updateUserLocal(id, data);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setUsers((prev) => prev.map((u) => (u.id === id ? res.user : u)));
+    setPeople(res.people);
+    if (currentUser?.id === id) {
+      setCurrentUser(res.user);
+    }
+    showToast('Usuário atualizado!');
+    return { ok: true, id: res.user.id };
   };
 
   const toggleUserStatus = async (id: string): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ user: UserAccount; people: Person[] }>(
-        `/api/users/${id}/status`,
-        { method: 'PATCH' }
-      );
-      setUsers((prev) => prev.map((u) => (u.id === id ? res.user : u)));
-      setPeople(res.people);
-      showToast(
-        res.user.status === 'ativo'
-          ? `Usuário "${res.user.name}" ativado com sucesso.`
-          : `Usuário "${res.user.name}" inativado.`
-      );
-      return { ok: true };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao alterar situação do usuário.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = toggleUserStatusLocal(id);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setUsers((prev) => prev.map((u) => (u.id === id ? res.user : u)));
+    setPeople(res.people);
+    showToast(
+      res.user.status === 'ativo'
+        ? `Usuário "${res.user.name}" ativado com sucesso.`
+        : `Usuário "${res.user.name}" inativado.`
+    );
+    return { ok: true };
   };
 
   const changeUserRole = async (id: string, role: UserRole): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ user: UserAccount; people: Person[] }>(
-        `/api/users/${id}/role`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ role }),
-        }
-      );
-      setUsers((prev) => prev.map((u) => (u.id === id ? res.user : u)));
-      setPeople(res.people);
-      showToast(
-        res.user.role === 'lider'
-          ? `Usuário "${res.user.name}" promovido a líder.`
-          : `Usuário "${res.user.name}" rebaixado para membro.`
-      );
-      return { ok: true };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao alterar nível de acesso do usuário.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = changeUserRoleLocal(id, role);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setUsers((prev) => prev.map((u) => (u.id === id ? res.user : u)));
+    setPeople(res.people);
+    showToast(
+      res.user.role === 'lider'
+        ? `Usuário "${res.user.name}" promovido a líder.`
+        : `Usuário "${res.user.name}" rebaixado para membro.`
+    );
+    return { ok: true };
   };
 
   // Pessoas / Músicos
@@ -404,252 +355,167 @@ export const MinistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     functionIds: string[];
     notes?: string;
   }): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ person: Person; people: Person[]; users: UserAccount[] }>(
-        '/api/people',
-        {
-          method: 'POST',
-          body: JSON.stringify(data),
-        }
-      );
-      setPeople(res.people);
-      if (res.users) {
-        setUsers(res.users);
-        if (currentUser) {
-          const updatedSelf = res.users.find((u) => u.id === currentUser.id);
-          if (updatedSelf) setCurrentUser(updatedSelf);
-        }
-      }
-      showToast(`Músico "${res.person.name}" cadastrado com sucesso!`);
-      return { ok: true, id: res.person.id };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao cadastrar músico.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = addPersonLocal(data);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setPeople(res.people);
+    setUsers(res.users);
+    if (currentUser) {
+      const updatedSelf = res.users.find((u) => u.id === currentUser.id);
+      if (updatedSelf) setCurrentUser(updatedSelf);
+    }
+    showToast(`Músico "${res.person.name}" cadastrado com sucesso!`);
+    return { ok: true, id: res.person.id };
   };
 
   const updatePerson = async (
     id: string,
     data: { userId?: string; functionIds: string[]; notes?: string }
   ): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ person: Person; people: Person[]; users: UserAccount[] }>(
-        `/api/people/${id}`,
-        {
-          method: 'PUT',
-          body: JSON.stringify(data),
-        }
-      );
-      setPeople(res.people);
-      if (res.users) {
-        setUsers(res.users);
-        if (currentUser) {
-          const updatedSelf = res.users.find((u) => u.id === currentUser.id);
-          if (updatedSelf) setCurrentUser(updatedSelf);
-        }
-      }
-      showToast('Cadastro do músico atualizado!');
-      return { ok: true, id: res.person.id };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao atualizar músico.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = updatePersonLocal(id, data);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setPeople(res.people);
+    setUsers(res.users);
+    if (currentUser) {
+      const updatedSelf = res.users.find((u) => u.id === currentUser.id);
+      if (updatedSelf) setCurrentUser(updatedSelf);
+    }
+    showToast('Cadastro do músico atualizado!');
+    return { ok: true, id: res.person.id };
   };
 
   const deletePerson = async (id: string): Promise<ActionResult> => {
     const target = people.find((p) => p.id === id);
-    try {
-      const res = await apiRequest<{
-        people: Person[];
-        unavailabilities: Unavailability[];
-        scales: Scale[];
-        users: UserAccount[];
-        snapshot: unknown;
-      }>(`/api/people/${id}`, { method: 'DELETE' });
-
-      setPeople(res.people);
-      setUnavailabilities(res.unavailabilities);
-      setScales(res.scales);
-      if (res.users) {
-        setUsers(res.users);
-        if (currentUser) {
-          const updatedSelf = res.users.find((u) => u.id === currentUser.id);
-          if (updatedSelf) setCurrentUser(updatedSelf);
-        }
-      }
-
-      showToast(`Músico "${target?.name || 'selecionado'}" excluído.`, 'info', async () => {
-        const restored = await apiRequest<{
-          people: Person[];
-          unavailabilities: Unavailability[];
-          scales: Scale[];
-          users?: UserAccount[];
-        }>('/api/people/restore', {
-          method: 'POST',
-          body: JSON.stringify(res.snapshot),
-        });
-        setPeople(restored.people);
-        setUnavailabilities(restored.unavailabilities);
-        setScales(restored.scales);
-        if (restored.users) setUsers(restored.users);
-      });
-      return { ok: true };
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        await refreshState().catch(() => {});
-      }
-      const error = extractErrorMessage(err, 'Erro ao excluir músico.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = deletePersonLocal(id);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+
+    setPeople(res.people);
+    setUnavailabilities(res.unavailabilities);
+    setScales(res.scales);
+    setUsers(res.users);
+    if (currentUser) {
+      const updatedSelf = res.users.find((u) => u.id === currentUser.id);
+      if (updatedSelf) setCurrentUser(updatedSelf);
+    }
+
+    showToast(`Músico "${target?.name || 'selecionado'}" excluído.`, 'info', async () => {
+      const restored = restorePersonLocal(res.snapshot);
+      if (!restored.ok) {
+        throw new Error(restored.error);
+      }
+      setPeople(restored.people);
+      setUnavailabilities(restored.unavailabilities);
+      setScales(restored.scales);
+      setUsers(restored.users);
+      if (currentUser) {
+        const updatedSelf = restored.users.find((u) => u.id === currentUser.id);
+        if (updatedSelf) setCurrentUser(updatedSelf);
+      }
+    });
+    return { ok: true };
   };
 
   // Funções
   const addFunction = async (data: Omit<MinistryFunction, 'id'>): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ fn: MinistryFunction; functions: MinistryFunction[] }>(
-        '/api/functions',
-        {
-          method: 'POST',
-          body: JSON.stringify(data),
-        }
-      );
-      setFunctions(res.functions);
-      showToast(`Função "${res.fn.name}" adicionada!`);
-      return { ok: true, id: res.fn.id };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao cadastrar função.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = addFunctionLocal(data);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setFunctions(res.functions);
+    showToast(`Função "${res.fn.name}" adicionada!`);
+    return { ok: true, id: res.fn.id };
   };
 
   const updateFunction = async (
     id: string,
     data: Partial<MinistryFunction>
   ): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ fn: MinistryFunction; functions: MinistryFunction[] }>(
-        `/api/functions/${id}`,
-        {
-          method: 'PUT',
-          body: JSON.stringify(data),
-        }
-      );
-      setFunctions(res.functions);
-      showToast('Função atualizada!');
-      return { ok: true, id: res.fn.id };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao atualizar função.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = updateFunctionLocal(id, data);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setFunctions(res.functions);
+    showToast('Função atualizada!');
+    return { ok: true, id: res.fn.id };
   };
 
   const deleteFunction = async (id: string): Promise<ActionResult> => {
     const target = functions.find((f) => f.id === id);
-    try {
-      const res = await apiRequest<{
-        functions: MinistryFunction[];
-        people: Person[];
-        scales: Scale[];
-        snapshot: unknown;
-      }>(`/api/functions/${id}`, { method: 'DELETE' });
-
-      setFunctions(res.functions);
-      setPeople(res.people);
-      setScales(res.scales);
-
-      showToast(`Função "${target?.name || 'selecionada'}" excluída.`, 'info', async () => {
-        const restored = await apiRequest<{
-          functions: MinistryFunction[];
-          people: Person[];
-          scales: Scale[];
-        }>('/api/functions/restore', {
-          method: 'POST',
-          body: JSON.stringify(res.snapshot),
-        });
-        setFunctions(restored.functions);
-        setPeople(restored.people);
-        setScales(restored.scales);
-      });
-      return { ok: true };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao excluir função.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = deleteFunctionLocal(id);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+
+    setFunctions(res.functions);
+    setPeople(res.people);
+    setScales(res.scales);
+
+    showToast(`Função "${target?.name || 'selecionada'}" excluída.`, 'info', async () => {
+      const restored = restoreFunctionLocal(res.snapshot);
+      if (!restored.ok) {
+        throw new Error(restored.error);
+      }
+      setFunctions(restored.functions);
+      setPeople(restored.people);
+      setScales(restored.scales);
+    });
+    return { ok: true };
   };
 
   // Indisponibilidades
   const addUnavailability = async (data: Omit<Unavailability, 'id'>): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ item: Unavailability; unavailabilities: Unavailability[] }>(
-        '/api/unavailabilities',
-        {
-          method: 'POST',
-          body: JSON.stringify(data),
-        }
-      );
-      setUnavailabilities(res.unavailabilities);
-      showToast('Indisponibilidade registrada no calendário!');
-      return { ok: true, id: res.item.id };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao cadastrar indisponibilidade.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = addUnavailabilityLocal(data);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setUnavailabilities(res.unavailabilities);
+    showToast('Indisponibilidade registrada no calendário!');
+    return { ok: true, id: res.item.id };
   };
 
   const updateUnavailability = async (
     id: string,
     data: Partial<Unavailability>
   ): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ item: Unavailability; unavailabilities: Unavailability[] }>(
-        `/api/unavailabilities/${id}`,
-        {
-          method: 'PUT',
-          body: JSON.stringify(data),
-        }
-      );
-      setUnavailabilities(res.unavailabilities);
-      showToast('Período de indisponibilidade atualizado!');
-      return { ok: true, id: res.item.id };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao atualizar indisponibilidade.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = updateUnavailabilityLocal(id, data);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setUnavailabilities(res.unavailabilities);
+    showToast('Período de indisponibilidade atualizado!');
+    return { ok: true, id: res.item.id };
   };
 
   const deleteUnavailability = async (id: string): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{
-        unavailabilities: Unavailability[];
-        snapshot: unknown;
-      }>(`/api/unavailabilities/${id}`, { method: 'DELETE' });
-
-      setUnavailabilities(res.unavailabilities);
-
-      showToast('Registro de indisponibilidade removido.', 'info', async () => {
-        const restored = await apiRequest<{ unavailabilities: Unavailability[] }>(
-          '/api/unavailabilities/restore',
-          {
-            method: 'POST',
-            body: JSON.stringify(res.snapshot),
-          }
-        );
-        setUnavailabilities(restored.unavailabilities);
-      });
-      return { ok: true };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao remover indisponibilidade.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = deleteUnavailabilityLocal(id);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+
+    setUnavailabilities(res.unavailabilities);
+
+    showToast('Registro de indisponibilidade removido.', 'info', async () => {
+      const restored = restoreUnavailabilityLocal(res.snapshot);
+      if (!restored.ok) {
+        throw new Error(restored.error);
+      }
+      setUnavailabilities(restored.unavailabilities);
+    });
+    return { ok: true };
   };
 
   const getPersonUnavailabilityOnDate = (personId: string, dateStr: string) => {
@@ -666,147 +532,106 @@ export const MinistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Músicas
   const addSong = async (data: Omit<Song, 'id'>): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ song: Song; songs: Song[] }>('/api/songs', {
-        method: 'POST',
-        body: JSON.stringify(data),
-      });
-      setSongs(res.songs);
-      showToast(`Música "${res.song.title}" adicionada à biblioteca!`);
-      return { ok: true, id: res.song.id };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao cadastrar música.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = addSongLocal(data);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setSongs(res.songs);
+    showToast(`Música "${res.song.title}" adicionada à biblioteca!`);
+    return { ok: true, id: res.song.id };
   };
 
   const updateSong = async (id: string, data: Partial<Song>): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ song: Song; songs: Song[] }>(`/api/songs/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify(data),
-      });
-      setSongs(res.songs);
-      showToast('Informações da música atualizadas!');
-      return { ok: true, id: res.song.id };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao atualizar música.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = updateSongLocal(id, data);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setSongs(res.songs);
+    showToast('Informações da música atualizadas!');
+    return { ok: true, id: res.song.id };
   };
 
   const deleteSong = async (id: string): Promise<ActionResult> => {
     const target = songs.find((s) => s.id === id);
-    try {
-      const res = await apiRequest<{
-        songs: Song[];
-        scales: Scale[];
-        snapshot: unknown;
-      }>(`/api/songs/${id}`, { method: 'DELETE' });
-
-      setSongs(res.songs);
-      setScales(res.scales);
-
-      showToast(`Música "${target?.title || 'selecionada'}" excluída.`, 'info', async () => {
-        const restored = await apiRequest<{ songs: Song[]; scales: Scale[] }>(
-          '/api/songs/restore',
-          {
-            method: 'POST',
-            body: JSON.stringify(res.snapshot),
-          }
-        );
-        setSongs(restored.songs);
-        setScales(restored.scales);
-      });
-      return { ok: true };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao excluir música.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = deleteSongLocal(id);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+
+    setSongs(res.songs);
+    setScales(res.scales);
+
+    showToast(`Música "${target?.title || 'selecionada'}" excluída.`, 'info', async () => {
+      const restored = restoreSongLocal(res.snapshot);
+      if (!restored.ok) {
+        throw new Error(restored.error);
+      }
+      setSongs(restored.songs);
+      setScales(restored.scales);
+    });
+    return { ok: true };
   };
 
   // Escalas
   const addScale = async (data: Omit<Scale, 'id'>): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ scale: Scale; scales: Scale[] }>('/api/scales', {
-        method: 'POST',
-        body: JSON.stringify(data),
-      });
-      setScales(res.scales);
-      showToast('Escala criada com sucesso!');
-      return { ok: true, id: res.scale.id };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao cadastrar escala.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = addScaleLocal(data);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setScales(res.scales);
+    showToast('Escala criada com sucesso!');
+    return { ok: true, id: res.scale.id };
   };
 
   const updateScale = async (id: string, data: Partial<Scale>): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ scale: Scale; scales: Scale[] }>(`/api/scales/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify(data),
-      });
-      setScales(res.scales);
-      showToast('Escala atualizada!');
-      return { ok: true, id: res.scale.id };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao atualizar escala.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = updateScaleLocal(id, data);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setScales(res.scales);
+    showToast('Escala atualizada!');
+    return { ok: true, id: res.scale.id };
   };
 
   const deleteScale = async (id: string): Promise<ActionResult> => {
     const target = scales.find((sc) => sc.id === id);
-    try {
-      const res = await apiRequest<{ scales: Scale[]; snapshot: unknown }>(`/api/scales/${id}`, {
-        method: 'DELETE',
-      });
-      setScales(res.scales);
-
-      showToast(
-        `Escala de ${target ? formatDatePt(target.date) : ''} excluída.`,
-        'info',
-        async () => {
-          const restored = await apiRequest<{ scales: Scale[] }>('/api/scales/restore', {
-            method: 'POST',
-            body: JSON.stringify(res.snapshot),
-          });
-          setScales(restored.scales);
-        }
-      );
-      return { ok: true };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao excluir escala.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = deleteScaleLocal(id);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setScales(res.scales);
+
+    showToast(
+      `Escala de ${target ? formatDatePt(target.date) : ''} excluída.`,
+      'info',
+      async () => {
+        const restored = restoreScaleLocal(res.snapshot);
+        if (!restored.ok) {
+          throw new Error(restored.error);
+        }
+        setScales(restored.scales);
+      }
+    );
+    return { ok: true };
   };
 
   const updateScaleSongs = async (
     scaleId: string,
     newSongs: ScaleSongItem[]
   ): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ scale: Scale; scales: Scale[] }>(
-        `/api/scales/${scaleId}/songs`,
-        {
-          method: 'PUT',
-          body: JSON.stringify({ songs: newSongs }),
-        }
-      );
-      setScales(res.scales);
-      return { ok: true, id: res.scale.id };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao atualizar repertório da escala.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = updateScaleSongsLocal(scaleId, newSongs);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setScales(res.scales);
+    return { ok: true, id: res.scale.id };
   };
 
   const removeSongFromScale = async (scaleId: string, songId: string): Promise<ActionResult> => {
@@ -835,34 +660,25 @@ export const MinistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Configurações
   const updateSettings = async (data: Partial<MinistrySettings>): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<{ settings: MinistrySettings }>('/api/settings', {
-        method: 'PUT',
-        body: JSON.stringify(data),
-      });
-      setSettings(res.settings);
-      showToast('Configurações salvas com sucesso!');
-      return { ok: true };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao salvar configurações.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = updateSettingsLocal(data);
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    setSettings(res.settings);
+    showToast('Configurações salvas com sucesso!');
+    return { ok: true };
   };
 
   const resetAllData = async (): Promise<ActionResult> => {
-    try {
-      const res = await apiRequest<MinistryStatePayload>('/api/settings/reset', {
-        method: 'POST',
-      });
-      applyStatePayload(res);
-      showToast('Dados de demonstração restaurados!', 'info');
-      return { ok: true };
-    } catch (err) {
-      const error = extractErrorMessage(err, 'Erro ao restaurar dados.');
-      showToast(error, 'warning');
-      return { ok: false, error };
+    const res = resetAllDataLocal();
+    if (!res.ok) {
+      showToast(res.error, 'warning');
+      return { ok: false, error: res.error };
     }
+    applyStatePayload(res);
+    showToast('Dados de demonstração restaurados!', 'info');
+    return { ok: true };
   };
 
   const isLeader = currentUser?.role === 'lider';

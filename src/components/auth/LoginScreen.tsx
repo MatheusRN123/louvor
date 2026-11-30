@@ -11,7 +11,11 @@ import {
   Send,
 } from 'lucide-react';
 import { useMinistry } from '../../context/MinistryContext';
-import { apiRequest, ApiError } from '../../utils/apiClient';
+import {
+  requestPasswordResetLocal,
+  verifyResetCodeLocal,
+  resetPasswordWithTokenLocal,
+} from '../../services/localMinistryStore';
 
 type AuthScreenMode = 'login' | 'forgot_email' | 'forgot_code' | 'forgot_new_password';
 
@@ -87,30 +91,16 @@ export const LoginScreen: React.FC = () => {
     }
 
     setRecoverySubmitting(true);
-    try {
-      const res = await apiRequest<{ ok: boolean; message: string }>(
-        '/api/auth/forgot-password',
-        {
-          method: 'POST',
-          body: JSON.stringify({ email: trimmedEmail }),
-        }
-      );
-      setVerificationCode('');
-      setResetToken('');
-      setRecoveryInfo(
-        res.message ||
-          'Se este e-mail estiver cadastrado no sistema, um código de verificação foi enviado para ele.'
-      );
-      setMode('forgot_code');
-    } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? err.message
-          : 'Não foi possível solicitar o código de recuperação.';
-      setRecoveryError(msg);
-    } finally {
-      setRecoverySubmitting(false);
+    const res = requestPasswordResetLocal(trimmedEmail);
+    setRecoverySubmitting(false);
+    if (!res.ok) {
+      setRecoveryError(res.error);
+      return;
     }
+    setVerificationCode('');
+    setResetToken('');
+    setRecoveryInfo(res.message);
+    setMode('forgot_code');
   };
 
   const handleResendCode = async () => {
@@ -121,27 +111,13 @@ export const LoginScreen: React.FC = () => {
       return;
     }
     setRecoverySubmitting(true);
-    try {
-      const res = await apiRequest<{ ok: boolean; message: string }>(
-        '/api/auth/forgot-password',
-        {
-          method: 'POST',
-          body: JSON.stringify({ email: trimmedEmail }),
-        }
-      );
-      setRecoveryInfo(
-        res.message ||
-          'Se este e-mail estiver cadastrado no sistema, um novo código foi enviado.'
-      );
-    } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? err.message
-          : 'Não foi possível reenviar o código no momento.';
-      setRecoveryError(msg);
-    } finally {
-      setRecoverySubmitting(false);
+    const res = requestPasswordResetLocal(trimmedEmail);
+    setRecoverySubmitting(false);
+    if (!res.ok) {
+      setRecoveryError(res.error);
+      return;
     }
+    setRecoveryInfo(res.message);
   };
 
   const handleVerifyCodeSubmit = async (e: React.FormEvent) => {
@@ -161,30 +137,18 @@ export const LoginScreen: React.FC = () => {
     }
 
     setRecoverySubmitting(true);
-    try {
-      const res = await apiRequest<{ ok: boolean; resetToken: string; message: string }>(
-        '/api/auth/verify-reset-code',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            email: trimmedEmail,
-            code: trimmedCode,
-          }),
-        }
-      );
-      setResetToken(res.resetToken);
-      setNewPassword('');
-      setConfirmPassword('');
-      setRecoveryError(null);
-      setRecoveryInfo(res.message || 'Código confirmado! Agora escolha sua nova senha.');
-      setMode('forgot_new_password');
-    } catch (err) {
-      const msg =
-        err instanceof ApiError ? err.message : 'Código inválido ou expirado.';
-      setRecoveryError(msg);
-    } finally {
-      setRecoverySubmitting(false);
+    const res = verifyResetCodeLocal(trimmedEmail, trimmedCode);
+    setRecoverySubmitting(false);
+    if (!res.ok) {
+      setRecoveryError(res.error);
+      return;
     }
+    setResetToken(res.resetToken);
+    setNewPassword('');
+    setConfirmPassword('');
+    setRecoveryError(null);
+    setRecoveryInfo(res.message);
+    setMode('forgot_new_password');
   };
 
   const handleResetPasswordSubmit = async (e: React.FormEvent) => {
@@ -207,37 +171,27 @@ export const LoginScreen: React.FC = () => {
     }
 
     setRecoverySubmitting(true);
-    try {
-      const res = await apiRequest<{ ok: boolean; message: string }>(
-        '/api/auth/reset-password',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            email: trimmedEmail,
-            resetToken,
-            newPassword,
-            confirmPassword,
-          }),
-        }
-      );
-      setVerificationCode('');
-      setResetToken('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setRecoveryInfo(null);
-      setRecoveryError(null);
-      setPassword('');
-      setLoginSuccessMsg(
-        res.message || 'Senha redefinida com sucesso! Agora você pode entrar com sua nova senha.'
-      );
-      setMode('login');
-    } catch (err) {
-      const msg =
-        err instanceof ApiError ? err.message : 'Não foi possível redefinir a senha.';
-      setRecoveryError(msg);
-    } finally {
-      setRecoverySubmitting(false);
+    const res = resetPasswordWithTokenLocal(
+      trimmedEmail,
+      resetToken,
+      newPassword,
+      confirmPassword
+    );
+    setRecoverySubmitting(false);
+    if (!res.ok) {
+      setRecoveryError(res.error);
+      return;
     }
+
+    setVerificationCode('');
+    setResetToken('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setRecoveryInfo(null);
+    setRecoveryError(null);
+    setPassword('');
+    setLoginSuccessMsg(res.message);
+    setMode('login');
   };
 
   return (
