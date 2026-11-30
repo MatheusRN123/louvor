@@ -293,7 +293,7 @@ export const LoginScreen: React.FC = () => {
                       setUsername(e.target.value);
                       setError(null);
                     }}
-                    placeholder="seu.username"
+                    placeholder="matheus"
                     className="w-full pl-9 pr-3 py-2 bg-surface border border-line rounded-lg focus:outline-hidden focus:ring-2 focus:ring-brand-primary/25 focus:border-brand-primary"
                   />
                 </div>
@@ -312,7 +312,7 @@ export const LoginScreen: React.FC = () => {
                       setPassword(e.target.value);
                       setError(null);
                     }}
-                    placeholder="Digite sua senha"
+                    placeholder="91892873"
                     className="w-full pl-9 pr-3 py-2 bg-surface border border-line rounded-lg focus:outline-hidden focus:ring-2 focus:ring-brand-primary/25 focus:border-brand-primary"
                   />
                 </div>
@@ -342,6 +342,11 @@ export const LoginScreen: React.FC = () => {
                 >
                   Esqueceu a senha?
                 </button>
+              </div>
+
+              <div className="pt-3 border-t border-line/60 text-center text-[11px] text-ink-muted">
+                Acesso padrão: usuário <span className="font-mono font-medium text-ink/80">matheus</span> · senha{' '}
+                <span className="font-mono font-medium text-ink/80">91892873</span>
               </div>
             </form>
           </div>

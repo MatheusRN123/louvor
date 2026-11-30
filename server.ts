@@ -585,7 +585,8 @@ async function startServer() {
   });
 
   app.post('/api/auth/login', (req, res) => {
-    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const username =
+      typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     if (!username || !password) {
@@ -593,7 +594,7 @@ async function startServer() {
       return;
     }
 
-    const user = db.users.find((u) => u.username === username);
+    const user = db.users.find((u) => u.username.toLowerCase() === username);
     if (!user || !verifyPassword(password, user.passwordHash)) {
       res.status(401).json({ error: 'Username ou senha inválidos.' });
       return;
