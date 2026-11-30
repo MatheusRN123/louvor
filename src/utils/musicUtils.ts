@@ -286,3 +286,47 @@ export function findDuplicateOccasionScale<
 export function getDuplicateOccasionMessage(date: string, occasion: OccasionType): string {
   return `Já existe uma escala de "${occasion}" cadastrada para ${formatDatePt(date)}.`;
 }
+
+export function getAllowedOccasionsForDate(dateStr: string): OccasionType[] {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return [];
+  }
+  const [year, month, day] = dateStr.split('-').map(Number);
+  const dateObj = new Date(year, month - 1, day);
+  if (
+    Number.isNaN(dateObj.getTime()) ||
+    dateObj.getFullYear() !== year ||
+    dateObj.getMonth() !== month - 1 ||
+    dateObj.getDate() !== day
+  ) {
+    return [];
+  }
+
+  const dow = dateObj.getDay();
+  if (dow === 0) {
+    return ['Domingo de manhã', 'Domingo à noite', 'Outra (evento especial)'];
+  }
+  if (dow === 3) {
+    return ['Quarta-feira à noite', 'Outra (evento especial)'];
+  }
+  if (dow === 6) {
+    return ['Sábado à noite', 'Outra (evento especial)'];
+  }
+  return ['Outra (evento especial)'];
+}
+
+export function isOccasionAllowedForDate(
+  dateStr: string,
+  occasion: unknown
+): occasion is OccasionType {
+  if (typeof occasion !== 'string') return false;
+  return getAllowedOccasionsForDate(dateStr).includes(occasion as OccasionType);
+}
+
+export function getIncompatibleOccasionMessage(dateStr: string, occasion: OccasionType): string {
+  const dayName = getDayOfWeekName(dateStr);
+  if (!dayName) {
+    return `A ocasião "${occasion}" não é compatível com a data selecionada.`;
+  }
+  return `A ocasião "${occasion}" não é compatível com ${dayName} (${formatDatePt(dateStr)}).`;
+}

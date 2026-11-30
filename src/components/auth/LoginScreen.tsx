@@ -79,6 +79,53 @@ export const LoginScreen: React.FC = () => {
     setMode('login');
   };
 
+  const sendResetEmailRequest = async (trimmedEmail: string) => {
+    const res = requestPasswordResetLocal(trimmedEmail);
+    if (!res.ok) {
+      return { ok: false as const, error: res.error };
+    }
+
+    try {
+      const response = await fetch('/api/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: trimmedEmail,
+          ...(res.generatedCode
+            ? {
+                code: res.generatedCode,
+                name: res.userName,
+                username: res.username,
+              }
+            : { registered: false }),
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        error?: string;
+        message?: string;
+      } | null;
+
+      if (!response.ok) {
+        return {
+          ok: false as const,
+          error:
+            data?.error ||
+            'Não foi possível enviar o e-mail de redefinição no momento. Tente novamente.',
+        };
+      }
+
+      return {
+        ok: true as const,
+        message: data?.message || res.message,
+      };
+    } catch {
+      return {
+        ok: false as const,
+        error: 'Erro de conexão ao tentar enviar o e-mail de redefinição.',
+      };
+    }
+  };
+
   const handleRequestResetCode = async (e: React.FormEvent) => {
     e.preventDefault();
     setRecoveryError(null);
@@ -91,7 +138,7 @@ export const LoginScreen: React.FC = () => {
     }
 
     setRecoverySubmitting(true);
-    const res = requestPasswordResetLocal(trimmedEmail);
+    const res = await sendResetEmailRequest(trimmedEmail);
     setRecoverySubmitting(false);
     if (!res.ok) {
       setRecoveryError(res.error);
@@ -111,7 +158,7 @@ export const LoginScreen: React.FC = () => {
       return;
     }
     setRecoverySubmitting(true);
-    const res = requestPasswordResetLocal(trimmedEmail);
+    const res = await sendResetEmailRequest(trimmedEmail);
     setRecoverySubmitting(false);
     if (!res.ok) {
       setRecoveryError(res.error);

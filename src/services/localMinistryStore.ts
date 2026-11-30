@@ -35,6 +35,8 @@ import {
   normalizeSongLinkType,
   findDuplicateOccasionScale,
   getDuplicateOccasionMessage,
+  isOccasionAllowedForDate,
+  getIncompatibleOccasionMessage,
 } from '../utils/musicUtils';
 import { normalizePhoneDigits, isValidBrPhone } from '../utils/phoneUtils';
 
@@ -935,9 +937,23 @@ function saveResetMap(map: Record<string, LocalPasswordResetEntry>): void {
   storage.setItem(LOCAL_RESET_STORAGE_KEY, JSON.stringify(map));
 }
 
+function generateSixDigitCode(): string {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+    const arr = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(arr);
+    return String(100000 + (arr[0] % 900000));
+  }
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
 export function requestPasswordResetLocal(
   rawEmail: string
-): StoreResult<{ message: string; generatedCode?: string }> {
+): StoreResult<{
+  message: string;
+  generatedCode?: string;
+  userName?: string;
+  username?: string;
+}> {
   const email = rawEmail.trim().toLowerCase();
   if (!isValidEmail(email)) {
     return { ok: false, error: 'Informe um e-mail válido.' };
@@ -950,11 +966,11 @@ export function requestPasswordResetLocal(
     return {
       ok: true,
       message:
-        'Se este e-mail estiver cadastrado no sistema, um código de verificação de 6 dígitos foi gerado.',
+        'Se este e-mail estiver cadastrado no sistema, um código de verificação de 6 dígitos foi enviado para ele.',
     };
   }
 
-  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const code = generateSixDigitCode();
   const map = loadResetMap();
   map[email] = {
     userId: user.id,
@@ -968,7 +984,10 @@ export function requestPasswordResetLocal(
   return {
     ok: true,
     generatedCode: code,
-    message: `Modo local (sem envio de e-mail): utilize o código de verificação ${code} para continuar.`,
+    userName: user.name,
+    username: user.username,
+    message:
+      'Se este e-mail estiver cadastrado no sistema, um código de verificação de 6 dígitos foi enviado para ele.',
   };
 }
 
@@ -2340,6 +2359,12 @@ export function addScaleLocal(
   if (!OCCASION_OPTIONS.includes(occasion)) {
     return { ok: false, error: 'Ocasião inválida.' };
   }
+  if (!isOccasionAllowedForDate(date, occasion)) {
+    return {
+      ok: false,
+      error: getIncompatibleOccasionMessage(date, occasion),
+    };
+  }
   if (occasion === 'Outra (evento especial)' && !title) {
     return {
       ok: false,
@@ -2419,6 +2444,12 @@ export function updateScaleLocal(
 
   if (!OCCASION_OPTIONS.includes(occasion)) {
     return { ok: false, error: 'Ocasião inválida.' };
+  }
+  if (!isOccasionAllowedForDate(date, occasion)) {
+    return {
+      ok: false,
+      error: getIncompatibleOccasionMessage(date, occasion),
+    };
   }
   if (occasion === 'Outra (evento especial)' && !title) {
     return {
@@ -2501,8 +2532,19 @@ export function restoreScaleLocal(
 
   if (!db.scales.some((s) => s.id === deletedScale.id)) {
     if (
-      typeof deletedScale.date === 'string' &&
-      OCCASION_OPTIONS.includes(deletedScale.occasion) &&
+      typeof deletedScale.date !== 'string' ||
+      !OCCASION_OPTIONS.includes(deletedScale.occasion) ||
+      !isOccasionAllowedForDate(deletedScale.date, deletedScale.occasion)
+    ) {
+      return {
+        ok: false,
+        error:
+          typeof deletedScale.date === 'string' && OCCASION_OPTIONS.includes(deletedScale.occasion)
+            ? getIncompatibleOccasionMessage(deletedScale.date, deletedScale.occasion)
+            : 'Dados inválidos para restauração.',
+      };
+    }
+    if (
       findDuplicateOccasionScale(
         db.scales,
         deletedScale.date,

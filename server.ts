@@ -33,6 +33,8 @@ import {
   getSongLinks,
   findDuplicateOccasionScale,
   getDuplicateOccasionMessage,
+  isOccasionAllowedForDate,
+  getIncompatibleOccasionMessage,
 } from './src/utils/musicUtils.ts';
 import { normalizePhoneDigits, isValidBrPhone } from './src/utils/phoneUtils.ts';
 import {
@@ -50,6 +52,7 @@ import {
   isUserLinkedToAnyPerson,
 } from './server/db.ts';
 import type { StoredUser } from './server/db.ts';
+import resetPasswordHandler from './api/reset-password.js';
 
 const pendingPersonUserLinks = new Set<string>();
 
@@ -613,6 +616,10 @@ async function startServer() {
       token: rawToken,
       user: toPublicUser(user),
     });
+  });
+
+  app.all('/api/reset-password', (req, res) => {
+    void resetPasswordHandler(req, res);
   });
 
   app.post('/api/auth/forgot-password', async (req, res) => {
@@ -2028,6 +2035,13 @@ async function startServer() {
       res.status(400).json({ error: 'Ocasião inválida.' });
       return;
     }
+    if (!isOccasionAllowedForDate(date, occasion)) {
+      res.status(400).json({
+        error: getIncompatibleOccasionMessage(date, occasion),
+        code: 'INCOMPATIBLE_OCCASION_FOR_DATE',
+      });
+      return;
+    }
     if (occasion === 'Outra (evento especial)' && !title) {
       res.status(400).json({ error: 'Informe um título para identificar a ocasião especial.' });
       return;
@@ -2091,6 +2105,13 @@ async function startServer() {
       res.status(400).json({ error: 'Ocasião inválida.' });
       return;
     }
+    if (!isOccasionAllowedForDate(date, occasion)) {
+      res.status(400).json({
+        error: getIncompatibleOccasionMessage(date, occasion),
+        code: 'INCOMPATIBLE_OCCASION_FOR_DATE',
+      });
+      return;
+    }
     if (occasion === 'Outra (evento especial)' && !title) {
       res.status(400).json({ error: 'Informe um título para identificar a ocasião especial.' });
       return;
@@ -2152,8 +2173,20 @@ async function startServer() {
 
     if (!db.scales.some((s) => s.id === deletedScale.id)) {
       if (
-        typeof deletedScale.date === 'string' &&
-        OCCASION_OPTIONS.includes(deletedScale.occasion) &&
+        typeof deletedScale.date !== 'string' ||
+        !OCCASION_OPTIONS.includes(deletedScale.occasion) ||
+        !isOccasionAllowedForDate(deletedScale.date, deletedScale.occasion)
+      ) {
+        res.status(400).json({
+          error:
+            typeof deletedScale.date === 'string' && OCCASION_OPTIONS.includes(deletedScale.occasion)
+              ? getIncompatibleOccasionMessage(deletedScale.date, deletedScale.occasion)
+              : 'Dados inválidos para restauração.',
+          code: 'INCOMPATIBLE_OCCASION_FOR_DATE',
+        });
+        return;
+      }
+      if (
         findDuplicateOccasionScale(db.scales, deletedScale.date, deletedScale.occasion, deletedScale.id)
       ) {
         res.status(409).json({

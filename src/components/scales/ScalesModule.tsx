@@ -42,6 +42,9 @@ import {
   getTodayDateStr,
   findDuplicateOccasionScale,
   getDuplicateOccasionMessage,
+  getAllowedOccasionsForDate,
+  isOccasionAllowedForDate,
+  getIncompatibleOccasionMessage,
 } from '../../utils/musicUtils';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 import { PaginationBar, usePagination } from '../common/PaginationBar';
@@ -175,9 +178,12 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
   const [formDate, setFormDate] = useState(
     () => initialEditTargetScale?.date || todayStr
   );
-  const [formOccasion, setFormOccasion] = useState<OccasionType>(
-    () => initialEditTargetScale?.occasion || 'Domingo à noite'
-  );
+  const [formOccasion, setFormOccasion] = useState<OccasionType | ''>(() => {
+    if (initialEditTargetScale && isOccasionAllowedForDate(initialEditTargetScale.date, initialEditTargetScale.occasion)) {
+      return initialEditTargetScale.occasion;
+    }
+    return '';
+  });
   const [formTitle, setFormTitle] = useState(() => initialEditTargetScale?.title || '');
   const [formParticipants, setFormParticipants] = useState<ScaleParticipant[]>(
     () => initialEditTargetScale?.participants || []
@@ -201,7 +207,7 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
   const [uncheckedPlanKeys, setUncheckedPlanKeys] = useState<string[]>([]);
   const [manualPlanItems, setManualPlanItems] = useState<MonthlyPlanItem[]>([]);
   const [manualDateInput, setManualDateInput] = useState<string>('');
-  const [manualOccasionInput, setManualOccasionInput] = useState<OccasionType>('Outra (evento especial)');
+  const [manualOccasionInput, setManualOccasionInput] = useState<OccasionType | ''>('');
   const [manualAddError, setManualAddError] = useState<string | null>(null);
   const [monthlySlots, setMonthlySlots] = useState<MonthlyPlanSlot[]>([]);
   const [activeMonthlySlotKey, setActiveMonthlySlotKey] = useState<string | null>(null);
@@ -280,17 +286,25 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
     const firstOfMonth = `${prefix}-01`;
     const candidate = firstOfMonth >= todayStr ? firstOfMonth : todayStr;
     setManualDateInput(candidate);
+    setManualOccasionInput((prev) =>
+      prev && isOccasionAllowedForDate(candidate, prev) ? prev : ''
+    );
     setManualAddError(null);
   }, [planMonth, planYear, todayStr]);
 
   // Open Single Scale Create or Edit
   const openSingleScaleCreate = (prefill?: { date?: string; occasion?: OccasionType; slotKey?: string }) => {
+    const nextDate = prefill?.date || todayStr;
+    const nextOccasion =
+      prefill?.occasion && isOccasionAllowedForDate(nextDate, prefill.occasion)
+        ? prefill.occasion
+        : '';
     setChoiceModalOpen(false);
     setEditingScaleId(null);
     setReturnToDetailScaleId(null);
     setActiveMonthlySlotKey(prefill?.slotKey || null);
-    setFormDate(prefill?.date || todayStr);
-    setFormOccasion(prefill?.occasion || 'Domingo à noite');
+    setFormDate(nextDate);
+    setFormOccasion(nextOccasion);
     setFormTitle('');
     setFormParticipants([]);
     setFormNotes('');
@@ -305,7 +319,9 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
     setReturnToDetailScaleId(fromDetail ? scale.id : null);
     setActiveMonthlySlotKey(slotKey || null);
     setFormDate(scale.date);
-    setFormOccasion(scale.occasion);
+    setFormOccasion(
+      isOccasionAllowedForDate(scale.date, scale.occasion) ? scale.occasion : ''
+    );
     setFormTitle(scale.title || '');
     setFormParticipants(scale.participants || []);
     setFormNotes(scale.notes || '');
@@ -320,6 +336,7 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
     setMonthlyStep(1);
     setUncheckedPlanKeys([]);
     setManualPlanItems([]);
+    setManualOccasionInput('');
     setManualAddError(null);
     setMonthlySlots([]);
     setActiveMonthlySlotKey(null);
@@ -343,10 +360,20 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
     onNavigateToScalesList?.();
   };
 
+  const allowedSingleFormOccasions = useMemo(
+    () => getAllowedOccasionsForDate(formDate),
+    [formDate]
+  );
+
+  const allowedManualPlanOccasions = useMemo(
+    () => getAllowedOccasionsForDate(manualDateInput),
+    [manualDateInput]
+  );
+
   // Shared predefined-occasion duplicity check for single-day registration/editing (isolated from monthly planner)
   const singleDayDuplicateScale = useMemo(
     () =>
-      !activeMonthlySlotKey
+      !activeMonthlySlotKey && formOccasion
         ? findDuplicateOccasionScale(scales, formDate, formOccasion, editingScaleId)
         : undefined,
     [activeMonthlySlotKey, scales, formDate, formOccasion, editingScaleId]
@@ -525,12 +552,25 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
   const validateSingleScaleForm = (): boolean => {
     setFormError(null);
 
-    if (!formDate || !formOccasion) return false;
+    if (!formDate) {
+      setFormError('Selecione a data da escala.');
+      return false;
+    }
 
     if (formDate < todayStr) {
       const msg = 'Não é possível salvar ou alterar uma escala para uma data que já passou.';
       setFormError(msg);
       showToast(msg, 'warning');
+      return false;
+    }
+
+    if (!formOccasion) {
+      setFormError('Selecione uma ocasião compatível com a data escolhida.');
+      return false;
+    }
+
+    if (!isOccasionAllowedForDate(formDate, formOccasion)) {
+      setFormError(getIncompatibleOccasionMessage(formDate, formOccasion));
       return false;
     }
 
@@ -581,7 +621,7 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
 
   const handleSaveSingleScale = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validateSingleScaleForm() || savingScale) return;
+    if (!validateSingleScaleForm() || savingScale || !formOccasion) return;
 
     const existingScale = editingScaleId ? scales.find((s) => s.id === editingScaleId) : null;
     const currentSongs = existingScale ? existingScale.songs : [];
@@ -774,6 +814,14 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
     }
     if (manualDateInput < todayStr) {
       setManualAddError('Não é possível adicionar uma data que já passou.');
+      return;
+    }
+    if (!manualOccasionInput) {
+      setManualAddError('Selecione uma ocasião compatível com a data escolhida.');
+      return;
+    }
+    if (!isOccasionAllowedForDate(manualDateInput, manualOccasionInput)) {
+      setManualAddError(getIncompatibleOccasionMessage(manualDateInput, manualOccasionInput));
       return;
     }
 
@@ -1534,8 +1582,15 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
                     min={todayStr}
                     value={formDate}
                     onChange={(e) => {
-                      setFormDate(e.target.value);
+                      const nextDate = e.target.value;
+                      setFormDate(nextDate);
                       setFormError(null);
+                      if (
+                        formOccasion &&
+                        (!nextDate || !isOccasionAllowedForDate(nextDate, formOccasion))
+                      ) {
+                        setFormOccasion('');
+                      }
                     }}
                     className="w-full px-3 py-2 border border-line rounded-lg bg-surface text-ink"
                   />
@@ -1544,14 +1599,21 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
                 <div>
                   <label className="block font-medium text-ink mb-1">Tipo de ocasião *</label>
                   <select
+                    required
                     value={formOccasion}
+                    disabled={!formDate}
                     onChange={(e) => {
-                      setFormOccasion(e.target.value as OccasionType);
+                      setFormOccasion(e.target.value as OccasionType | '');
                       setFormError(null);
                     }}
-                    className="w-full px-3 py-2 border border-line rounded-lg bg-surface text-ink"
+                    className="w-full px-3 py-2 border border-line rounded-lg bg-surface text-ink disabled:bg-app-bg disabled:text-ink-muted"
                   >
-                    {OCCASION_OPTIONS.map((occ) => (
+                    <option value="">
+                      {formDate
+                        ? 'Selecione uma ocasião...'
+                        : 'Selecione uma data primeiro...'}
+                    </option>
+                    {allowedSingleFormOccasions.map((occ) => (
                       <option key={occ} value={occ}>
                         {occ}
                       </option>
@@ -1579,7 +1641,7 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
 
               {(() => {
                 const duplicateMsg =
-                  !activeMonthlySlotKey && singleDayDuplicateScale
+                  !activeMonthlySlotKey && singleDayDuplicateScale && formOccasion
                     ? getDuplicateOccasionMessage(formDate, formOccasion)
                     : null;
                 const displayError = formError || duplicateMsg;
@@ -1946,8 +2008,15 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
                           min={todayStr}
                           value={manualDateInput}
                           onChange={(e) => {
-                            setManualDateInput(e.target.value);
+                            const nextDate = e.target.value;
+                            setManualDateInput(nextDate);
                             setManualAddError(null);
+                            if (
+                              manualOccasionInput &&
+                              (!nextDate || !isOccasionAllowedForDate(nextDate, manualOccasionInput))
+                            ) {
+                              setManualOccasionInput('');
+                            }
                           }}
                           className="w-full px-3 py-2 border border-line rounded-lg bg-surface text-ink"
                         />
@@ -1957,13 +2026,19 @@ export const ScalesModule: React.FC<ScalesModuleProps> = ({
                         <label className="block font-medium text-ink mb-1">Ocasião</label>
                         <select
                           value={manualOccasionInput}
+                          disabled={!manualDateInput}
                           onChange={(e) => {
-                            setManualOccasionInput(e.target.value as OccasionType);
+                            setManualOccasionInput(e.target.value as OccasionType | '');
                             setManualAddError(null);
                           }}
-                          className="w-full px-3 py-2 border border-line rounded-lg bg-surface text-ink"
+                          className="w-full px-3 py-2 border border-line rounded-lg bg-surface text-ink disabled:bg-app-bg disabled:text-ink-muted"
                         >
-                          {OCCASION_OPTIONS.map((occ) => (
+                          <option value="">
+                            {manualDateInput
+                              ? 'Selecione uma ocasião...'
+                              : 'Selecione uma data primeiro...'}
+                          </option>
+                          {allowedManualPlanOccasions.map((occ) => (
                             <option key={occ} value={occ}>
                               {occ}
                             </option>
